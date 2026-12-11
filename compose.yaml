@@ -1,0 +1,56 @@
+services:
+  stt:
+    build:
+      context: .
+      dockerfile: stt/Dockerfile
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_THREADS: ${WHISPER_THREADS:-4}
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-ru}
+      WHISPER_HOTWORDS: ${WHISPER_HOTWORDS:-}
+      STT_SHARED_SECRET: ${STT_SHARED_SECRET:-}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - whisper-models:/app/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 15m
+    mem_limit: 3g
+    cpus: 4
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      STT_URL: http://stt:8000
+      DB_PATH: /app/data/aura.sqlite
+    volumes:
+      - aura-data:/app/data
+      - aura-backups:/app/backups
+    depends_on:
+      stt:
+        condition: service_healthy
+    mem_limit: 512m
+    init: true
+    stop_grace_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+# Нет опубликованных портов: STT доступен только внутри сети Compose.
+volumes:
+  aura-data:
+  aura-backups:
+  whisper-models:
