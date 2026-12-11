@@ -21,7 +21,6 @@ services:
       retries: 6
       start_period: 15m
     mem_limit: 3g
-    cpus: 4
     init: true
     security_opt: ["no-new-privileges:true"]
     logging:
