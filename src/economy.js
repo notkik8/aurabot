@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
-import { normalize } from './lexicon.js';
+import { analyzeMemeSpeech, normalize } from './lexicon.js';
 
 export const RULES = Object.freeze({
   utteranceCooldownMs: 20_000, memeCooldownMs: 600_000, comboWindowMs: 180_000,
   relayWindowMs: 20_000, relayDailyLimit: 3, maxMemesPerUtterance: 3,
   maxPerUtterance: 60,
+  repeatThreshold: 4, repeatPenalty: 5, spamAttempts: 4, spamPenalty: 10,
+  spamWindowMs: 60_000, penaltyCooldownMs: 60_000, dailyPenaltyCap: 40,
+  penaltyConfidence: 0.8, penaltyMemeRatio: 0.6,
 });
 
 const DAY_FORMATS = new Map();
@@ -19,7 +22,8 @@ export function dayKey(time = Date.now(), timeZone = 'Europe/Moscow') {
 
 export function emptyDay(date) {
   return { date, points: 0, hits: {}, families: [], combo: [], quests: [],
-    relayCount: 0, lastAwardAt: 0, lastMemeAt: {} };
+    relayCount: 0, lastAwardAt: 0, lastMemeAt: {}, penaltyPoints: 0,
+    antiFarm: { attempts: [], lastPenaltyAt: null } };
 }
 
 export function dailyQuests(guildId, date, memes) {
@@ -36,18 +40,52 @@ export function dailyQuests(guildId, date, memes) {
 
 // Pure scoring: no Discord, no network, no raw text in the returned state.
 export function scoreUtterance({ state, matches, text, at, guildId, userId,
-  previous, quests, cap = 300 }) {
+  previous, quests, cap = 300, total = 0, confidence = 0 }) {
   const next = structuredClone(state);
-  const no = reason => ({ points: 0, reasons: [], state: next, reason, accepted: [] });
+  next.penaltyPoints ??= 0;
+  next.antiFarm ??= { attempts: [], lastPenaltyAt: null };
+  let stateChanged = false;
+  const no = reason => ({ points: 0, reasons: [], state: next, reason, accepted: [], stateChanged });
+  const penalty = (amount, label) => {
+    if (next.antiFarm.lastPenaltyAt !== null && at - next.antiFarm.lastPenaltyAt < RULES.penaltyCooldownMs) {
+      return no('penalty-cooldown');
+    }
+    if (next.penaltyPoints >= RULES.dailyPenaltyCap) return no('penalty-cap');
+    const loss = Math.min(amount, RULES.dailyPenaltyCap - next.penaltyPoints, Math.max(0, total));
+    next.penaltyPoints += loss;
+    next.antiFarm = { attempts: [], lastPenaltyAt: at };
+    next.combo = [];
+    stateChanged = true;
+    return { points: loss ? -loss : 0, reasons: loss ? [`${label}: −${loss}`] : [],
+      state: next, reason: 'penalty', accepted: [], stateChanged };
+  };
   if (!matches.length) return no('no-match');
+  const speech = confidence >= RULES.penaltyConfidence ? analyzeMemeSpeech(text, matches) : null;
+  const farmLike = speech && speech.memeRatio >= RULES.penaltyMemeRatio;
+  if (farmLike && Object.values(speech.counts).some(count => count >= RULES.repeatThreshold)) {
+    return penalty(RULES.repeatPenalty, 'Заезженная пластинка: четыре повтора одного мема в одной фразе');
+  }
+
+  const blocked = reason => {
+    if (farmLike) {
+      const attempts = next.antiFarm.attempts.filter(time => at >= time && at - time <= RULES.spamWindowMs);
+      if (!attempts.length || at - attempts.at(-1) >= 2000) attempts.push(at);
+      next.antiFarm.attempts = attempts;
+      stateChanged = true;
+      if (attempts.length >= RULES.spamAttempts) {
+        return penalty(RULES.spamPenalty, 'Кулдаунный спам: четыре попытки фарма за минуту');
+      }
+    }
+    return no(reason);
+  };
   if (next.points >= cap) return no('daily-cap');
-  if (next.lastAwardAt && at - next.lastAwardAt < RULES.utteranceCooldownMs) return no('cooldown');
+  if (next.lastAwardAt && at - next.lastAwardAt < RULES.utteranceCooldownMs) return blocked('cooldown');
 
   const accepted = [...new Map(matches.map(meme => [meme.id, meme])).values()]
     .filter(meme => (next.hits[meme.id] ?? 0) < 3
       && (!next.lastMemeAt[meme.id] || at - next.lastMemeAt[meme.id] >= RULES.memeCooldownMs))
     .slice(0, RULES.maxMemesPerUtterance);
-  if (!accepted.length) return no('repeat');
+  if (!accepted.length) return blocked('repeat');
 
   const reasons = [];
   let points = 0;
@@ -104,7 +142,8 @@ export function scoreUtterance({ state, matches, text, at, guildId, userId,
   if (awarded < points) reasons.push(`С учётом лимитов начислено +${awarded} из ${points}`);
   next.points += awarded;
   next.lastAwardAt = at;
-  return { points: awarded, reasons, state: next, accepted };
+  next.antiFarm.attempts = [];
+  return { points: awarded, reasons, state: next, accepted, stateChanged: true };
 }
 
 export function rankFor(total) {

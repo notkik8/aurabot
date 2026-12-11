@@ -38,3 +38,20 @@ export function matchMemes(text, memes) {
   const padded = ` ${normalized} `;
   return memes.filter(meme => meme.aliases.some(alias => padded.includes(` ${normalize(alias)} `)));
 }
+
+export function analyzeMemeSpeech(text, memes) {
+  const words = normalize(text).split(' ').filter(Boolean);
+  const covered = new Set();
+  const counts = {};
+  for (const meme of memes) {
+    const aliases = meme.aliases.map(alias => normalize(alias).split(' ')).sort((a, b) => b.length - a.length);
+    for (let index = 0; index < words.length;) {
+      const alias = aliases.find(parts => parts.every((word, offset) => words[index + offset] === word));
+      if (!alias) { index += 1; continue; }
+      counts[meme.id] = (counts[meme.id] ?? 0) + 1;
+      for (let offset = 0; offset < alias.length; offset += 1) covered.add(index + offset);
+      index += alias.length;
+    }
+  }
+  return { counts, memeRatio: words.length ? covered.size / words.length : 0 };
+}

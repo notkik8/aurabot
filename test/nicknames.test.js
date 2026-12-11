@@ -22,6 +22,7 @@ function fixture(nickname = 'Катя') {
   const options = { client, store, guildId: 'g', now: () => now, logger: () => {}, autoStart: false };
   let manager = new NicknameManager(options);
   return { store, guild, member, writes, get manager() { return manager; },
+    name(total, base = 'Катя') { return `${base} | ${total} ${store.emoji('g', 'u')}`; },
     advance(ms = 30_000) { now += ms; },
     points(total) { store.db.prepare('UPDATE profiles SET total=? WHERE guild_id=? AND user_id=?').run(total, 'g', 'u'); },
     restart() { manager.close(); manager = new NicknameManager(options); },
@@ -31,6 +32,7 @@ function fixture(nickname = 'Катя') {
 
 test('nickname fits Discord length and never splits a complete emoji sequence', () => {
   assert.equal(auraNickname('Катя', 250), 'Катя | 250 ✦');
+  assert.equal(auraNickname('Катя', 250, '🐺'), 'Катя | 250 🐺');
   const family = '👩‍👩‍👧‍👦';
   const name = auraNickname(family.repeat(5), 12345);
   assert.ok(name.length <= 32);
@@ -43,15 +45,15 @@ test('latest balance is coalesced, edits wait 30 seconds, and startup sync does 
   const f = fixture();
   try {
     f.manager.queueAll(); await f.manager.flushOne();
-    assert.equal(f.member.nickname, 'Катя | 0 ✦');
+    assert.equal(f.member.nickname, f.name(0));
     f.points(8); f.manager.request('g', 'u');
     f.points(23); f.manager.request('g', 'u');
     await f.manager.flushOne(); assert.equal(f.writes.length, 1);
     f.advance(); await f.manager.flushOne();
-    assert.equal(f.member.nickname, 'Катя | 23 ✦');
+    assert.equal(f.member.nickname, f.name(23));
     assert.equal(f.writes.length, 2);
-    f.restart(); f.points(99); f.manager.queueAll(); await f.manager.flushOne();
-    assert.equal(f.member.nickname, 'Катя | 99 ✦');
+    f.restart(); f.points(5); f.manager.queueAll(); await f.manager.flushOne();
+    assert.equal(f.member.nickname, f.name(5), 'nickname also reflects a reduced balance');
     assert.equal(f.store.nickname('g', 'u').original_nickname, 'Катя');
     f.manager.request('elsewhere', 'u'); assert.equal(f.manager.size, 0);
   } finally { f.close(); }
@@ -62,7 +64,7 @@ test('opt-out restores the full original name, including absence of a server nic
     const f = fixture(original);
     try {
       f.manager.request('g', 'u'); await f.manager.flushOne();
-      assert.ok(f.member.nickname.endsWith(' | 0 ✦'));
+      assert.ok(f.member.nickname.endsWith(` | 0 ${f.store.emoji('g', 'u')}`));
       f.store.setConsent('g', 'u', false); f.manager.request('g', 'u');
       f.advance(); await f.manager.flushOne();
       assert.equal(f.member.nickname, original);
@@ -77,7 +79,7 @@ test('manual renames become the new base and are not overwritten on opt-out', as
     f.manager.request('g', 'u'); await f.manager.flushOne();
     f.member.nickname = 'Пантера'; f.points(50); f.advance();
     f.manager.request('g', 'u'); await f.manager.flushOne();
-    assert.equal(f.member.nickname, 'Пантера | 50 ✦');
+    assert.equal(f.member.nickname, f.name(50, 'Пантера'));
     assert.equal(f.store.nickname('g', 'u').original_nickname, 'Пантера');
     f.member.nickname = 'Имя от модератора';
     f.store.setConsent('g', 'u', false); f.advance();
@@ -101,7 +103,7 @@ test('owner, missing permission and role hierarchy are reported without forbidde
       f.guild.ownerId = 'owner'; f.member.manageable = true;
       f.guild.members.me.permissions = new PermissionsBitField([PermissionFlagsBits.ManageNicknames]);
       f.manager.request('g', 'u', { force: true }); await f.manager.flushOne();
-      assert.equal(f.member.nickname, 'Катя | 0 ✦');
+      assert.equal(f.member.nickname, f.name(0));
     } finally { f.close(); }
   }
 });
@@ -111,7 +113,7 @@ test('lost API response is recoverable after restart without losing the original
   try {
     f.member.setNickname = async value => { f.member.nickname = value; throw new Error('Response lost'); };
     f.manager.request('g', 'u'); await f.manager.flushOne();
-    assert.equal(f.store.nickname('g', 'u').pending_nickname, 'Катя | 0 ✦');
+    assert.equal(f.store.nickname('g', 'u').pending_nickname, f.name(0));
     f.restart(); f.manager.queueAll(); await f.manager.flushOne();
     assert.equal(f.store.nickname('g', 'u').original_nickname, 'Катя');
     assert.equal(f.store.nickname('g', 'u').pending_nickname, null);
@@ -156,7 +158,7 @@ test('re-enabling participation during restoration converges to current aura', a
     finish(); await running;
     f.member.setNickname = async value => { f.member.nickname = value; };
     f.advance(); await f.manager.flushOne();
-    assert.equal(f.member.nickname, 'Катя | 75 ✦');
+    assert.equal(f.member.nickname, f.name(75));
     assert.equal(f.store.nickname('g', 'u').original_nickname, 'Катя');
   } finally { f.close(); }
 });

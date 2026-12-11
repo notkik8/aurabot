@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { emptyDay, scoreUtterance } from './economy.js';
+import { chooseEmoji } from './identity.js';
 
 export class Store {
   constructor(path) {
@@ -20,19 +21,40 @@ export class Store {
       CREATE TABLE IF NOT EXISTS nicknames (
         guild_id TEXT NOT NULL, user_id TEXT NOT NULL, original_nickname TEXT,
         last_nickname TEXT, pending_nickname TEXT, PRIMARY KEY(guild_id,user_id));
+      CREATE TABLE IF NOT EXISTS identities (
+        guild_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL,
+        PRIMARY KEY(guild_id,user_id), UNIQUE(guild_id,emoji));
       CREATE INDEX IF NOT EXISTS ledger_guild_time ON ledger(guild_id,at);
       CREATE INDEX IF NOT EXISTS ledger_user_time ON ledger(guild_id,user_id,at);`);
+    for (const row of this.db.prepare('SELECT guild_id,user_id FROM profiles WHERE consent=1').all()) {
+      this.ensureEmoji(row.guild_id, row.user_id);
+    }
   }
 
   profile(guildId, userId) {
-    return this.db.prepare('SELECT * FROM profiles WHERE guild_id=? AND user_id=?').get(guildId, userId)
-      ?? { consent: 0, total: 0 };
+    return this.db.prepare(`SELECT profiles.*,identities.emoji FROM profiles LEFT JOIN identities
+      USING(guild_id,user_id) WHERE guild_id=? AND user_id=?`).get(guildId, userId)
+      ?? { consent: 0, total: 0, emoji: null };
   }
 
   setConsent(guildId, userId, enabled) {
     this.db.prepare(`INSERT INTO profiles(guild_id,user_id,consent) VALUES(?,?,?)
       ON CONFLICT(guild_id,user_id) DO UPDATE SET consent=excluded.consent`)
       .run(guildId, userId, Number(enabled));
+    if (enabled) this.ensureEmoji(guildId, userId);
+  }
+
+  emoji(guildId, userId) {
+    return this.db.prepare('SELECT emoji FROM identities WHERE guild_id=? AND user_id=?').get(guildId, userId)?.emoji ?? null;
+  }
+
+  ensureEmoji(guildId, userId) {
+    const existing = this.emoji(guildId, userId);
+    if (existing) return existing;
+    const used = new Set(this.db.prepare('SELECT emoji FROM identities WHERE guild_id=?').all(guildId).map(row => row.emoji));
+    const emoji = chooseEmoji(guildId, userId, used);
+    this.db.prepare('INSERT INTO identities VALUES(?,?,?)').run(guildId, userId, emoji);
+    return emoji;
   }
 
   nickname(guildId, userId) {
@@ -64,16 +86,19 @@ export class Store {
   award(input) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      if (!this.profile(input.guildId, input.userId).consent) {
+      const profile = this.profile(input.guildId, input.userId);
+      if (!profile.consent) {
         this.db.exec('COMMIT');
         return { points: 0, reason: 'no-consent' };
       }
       const state = this.day(input.guildId, input.userId, input.date);
-      const result = scoreUtterance({ ...input, state });
-      if (result.points > 0) {
+      const result = scoreUtterance({ ...input, state, total: profile.total });
+      if (result.stateChanged) {
         this.db.prepare(`INSERT INTO days VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id,date)
           DO UPDATE SET state=excluded.state`).run(input.guildId, input.userId, input.date, JSON.stringify(result.state));
-        this.db.prepare('UPDATE profiles SET total=total+? WHERE guild_id=? AND user_id=?')
+      }
+      if (result.points !== 0) {
+        this.db.prepare('UPDATE profiles SET total=MAX(0,total+?) WHERE guild_id=? AND user_id=?')
           .run(result.points, input.guildId, input.userId);
         this.db.prepare('INSERT INTO ledger(guild_id,user_id,points,reasons,at) VALUES(?,?,?,?,?)')
           .run(input.guildId, input.userId, result.points, JSON.stringify(result.reasons), input.at);
@@ -88,10 +113,11 @@ export class Store {
 
   top(guildId, since = null, limit = 10) {
     return since === null
-      ? this.db.prepare(`SELECT user_id,total AS points FROM profiles WHERE guild_id=? AND total>0
-          ORDER BY total DESC,user_id LIMIT ?`).all(guildId, limit)
-      : this.db.prepare(`SELECT user_id,SUM(points) AS points FROM ledger WHERE guild_id=? AND at>=?
-          GROUP BY user_id ORDER BY points DESC,user_id LIMIT ?`).all(guildId, since, limit);
+      ? this.db.prepare(`SELECT profiles.user_id,identities.emoji,total AS points FROM profiles LEFT JOIN identities
+          USING(guild_id,user_id) WHERE guild_id=? AND total>0 ORDER BY total DESC,user_id LIMIT ?`).all(guildId, limit)
+      : this.db.prepare(`SELECT ledger.user_id,identities.emoji,SUM(points) AS points FROM ledger LEFT JOIN identities
+          USING(guild_id,user_id) WHERE guild_id=? AND at>=?
+          GROUP BY ledger.user_id,identities.emoji ORDER BY points DESC,ledger.user_id LIMIT ?`).all(guildId, since, limit);
   }
 
   history(guildId, userId, limit = 5) {
@@ -103,7 +129,7 @@ export class Store {
   deleteUser(guildId, userId) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      for (const table of ['profiles', 'days', 'ledger', 'nicknames']) {
+      for (const table of ['profiles', 'days', 'ledger', 'nicknames', 'identities']) {
         this.db.prepare(`DELETE FROM ${table} WHERE guild_id=? AND user_id=?`).run(guildId, userId);
       }
       this.db.exec('COMMIT');

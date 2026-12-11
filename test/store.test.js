@@ -56,17 +56,22 @@ test('restart and SQLite backup preserve balances and anti-farming counters', ()
   try {
     store.setConsent('g', 'u', true);
     store.award(input);
+    const emoji = store.emoji('g', 'u');
     store.saveNickname('g', 'u', { original_nickname: 'Катя', last_nickname: 'Катя | 8 ✦', pending_nickname: 'Катя | 10 ✦' });
     store.backup(join(directory, 'backup.sqlite'));
     store.close(); store = new Store(path);
     assert.equal(store.profile('g', 'u').total, 8);
+    assert.equal(store.emoji('g', 'u'), emoji);
     assert.equal(store.nickname('g', 'u').original_nickname, 'Катя');
     assert.equal(store.nickname('g', 'u').pending_nickname, 'Катя | 10 ✦');
     assert.equal(store.award({ ...input, at: input.at + 30_000 }).reason, 'repeat');
     assert.equal(store.top('g', input.at - 1)[0].points, 8);
     assert.equal(store.top('g', input.at + 1).length, 0);
     const backup = new Store(join(directory, 'backup.sqlite'));
-    try { assert.equal(backup.profile('g', 'u').total, 8); } finally { backup.close(); }
+    try {
+      assert.equal(backup.profile('g', 'u').total, 8);
+      assert.equal(backup.emoji('g', 'u'), emoji);
+    } finally { backup.close(); }
     store.prune(input.at + 91 * 86_400_000);
     assert.equal(store.history('g', 'u').length, 0);
     assert.equal(store.profile('g', 'u').total, 8);

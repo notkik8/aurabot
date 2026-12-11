@@ -4,8 +4,8 @@ const EDIT_INTERVAL_MS = 30_000;
 const RETRY_INTERVAL_MS = 5 * 60_000;
 const segmenter = new Intl.Segmenter('ru', { granularity: 'grapheme' });
 
-export function auraNickname(name, total) {
-  const suffix = ` | ${Math.max(0, Math.trunc(total))} ✦`;
+export function auraNickname(name, total, emoji = '✦') {
+  const suffix = ` | ${Math.max(0, Math.trunc(total))} ${emoji}`;
   let base = '';
   // Conservative UTF-16 budget also preserves complete emoji and combining marks.
   for (const { segment } of segmenter.segment(name || 'Участник')) {
@@ -136,7 +136,8 @@ export class NicknameManager {
     if (active && (!row || !ours)) {
       row = { original_nickname: member.nickname, last_nickname: member.nickname, pending_nickname: null };
     }
-    const target = active ? auraNickname(row.original_nickname ?? member.user.globalName ?? member.user.username, profile.total)
+    const target = active ? auraNickname(row.original_nickname ?? member.user.globalName ?? member.user.username,
+      profile.total, profile.emoji ?? this.store.ensureEmoji(guildId, userId))
       : row.original_nickname;
     job.snapshot = row;
     if (member.nickname === target) {

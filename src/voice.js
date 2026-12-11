@@ -16,7 +16,7 @@ export class VoiceManager {
     Object.assign(this, { client, store, speech, memes, settings, nicknames });
     this.sessions = new Map();
     this.busy = new Set();
-    this.metrics = { captured: 0, transcribed: 0, awarded: 0, dropped: 0, failed: 0 };
+    this.metrics = { captured: 0, transcribed: 0, awarded: 0, penalized: 0, dropped: 0, failed: 0 };
     this.queue = new WorkQueue({ onError: () => { this.metrics.failed += 1; } });
     this.idleTimer = setInterval(() => this.checkIdle(), 30_000);
     this.idleTimer.unref();
@@ -38,7 +38,8 @@ export class VoiceManager {
       // Announce BEFORE subscribing; without a visible notice no audio is processed.
       await output.send({ content: `🔮 Книга ауры открывается в <#${channel.id}>. Микрофон бота выключен.\n`
         + 'Для участия каждый сам включает **/privacy on**. Только после этого его речь обрабатывается локально. '
-        + 'Аудио и расшифровки не сохраняются. У участников аура отображается в нике: **Ник | 250 ✦**. '
+        + 'Аудио и расшифровки не сохраняются. Аура и личный эмодзи отображаются в нике: **Ник | 250 🐺**. '
+        + 'За повторный фарм действуют штрафы; правила — **/rules**. '
         + '**/privacy off** — остановить и восстановить ник, **/privacy delete** — удалить свою ауру. '
         + 'Правила: **/rules**, баланс: **/aura**.', allowedMentions: { parse: [] } });
 
@@ -131,16 +132,19 @@ export class VoiceManager {
         if (!valid() || Date.now() - at > 60_000 || result.confidence < 0.45 || !result.text.trim()) return;
         const date = dayKey(at, this.settings.timeZone);
         const award = this.store.award({
-          guildId: session.guildId, userId, date, at, text: result.text,
+          guildId: session.guildId, userId, date, at, text: result.text, confidence: result.confidence,
           matches: matchMemes(result.text, this.memes), previous: session.previous,
           quests: dailyQuests(session.guildId, date, this.memes), cap: this.settings.dailyCap,
         });
+        if (award.points !== 0) this.nicknames?.request(session.guildId, userId);
         if (award.points > 0) {
-          this.nicknames?.request(session.guildId, userId);
           this.metrics.awarded += 1;
           session.lastAwardAt = Date.now();
           session.previous = { guildId: session.guildId, userId, at,
             families: [...new Set(award.accepted.map(meme => meme.family))] };
+        } else if (award.points < 0) {
+          this.metrics.penalized += 1;
+          if (session.previous?.userId === userId) session.previous = null;
         }
       } catch (error) {
         if (!controller.signal.aborted) this.noteFailure(session);

@@ -75,6 +75,22 @@ test('receiver uses real Opus pipeline and refuses participants without opt-in',
   } finally { f.close(); }
 });
 
+test('a voice farming penalty reduces the balance, refreshes the nickname and clears relay context', async () => {
+  const f = fixture({ transcribe: async () => ({ text: 'пантера пантера пантера пантера', confidence: 0.95 }) });
+  const requests = [];
+  f.voice.nicknames = { request: (...args) => requests.push(args) };
+  f.store.db.prepare('UPDATE profiles SET total=50 WHERE guild_id=? AND user_id=?').run('g', 'u');
+  f.session.previous = { userId: 'u', guildId: 'g', at: Date.now(), families: ['squad'] };
+  try {
+    f.voice.enqueue(f.session, 'u', 0, Buffer.alloc(10)); await tick();
+    assert.equal(f.store.profile('g', 'u').total, 45);
+    assert.equal(f.voice.metrics.penalized, 1);
+    assert.equal(f.voice.metrics.awarded, 0);
+    assert.equal(f.session.previous, null);
+    assert.deepEqual(requests, [['g', 'u']]);
+  } finally { f.close(); }
+});
+
 test('slash commands serialize within Discord limits and config rejects invalid credentials', () => {
   assert.equal(commands.length, 9);
   assert.equal(new Set(commands.map(command => command.name)).size, commands.length);

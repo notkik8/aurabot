@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, MessageFlags, PermissionFlagsBits, EmbedBuilder } from 'discord.js';
-import { dailyQuests, dayKey, rankFor } from './economy.js';
+import { dailyQuests, dayKey, rankFor, RULES } from './economy.js';
 import { FAMILY_NAMES } from './lexicon.js';
 
 export const commands = [
@@ -78,7 +78,8 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
         } else {
           await interaction.editReply(`Участие: **${store.profile(guildId, user.id).consent ? 'включено' : 'выключено'}**.\n`
             + 'Речь обрабатывается локально; аудио и текст не записываются на диск. В SQLite хранятся Discord ID, '
-            + 'согласие, очки, мемные счётчики, причины начислений и исходный серверный ник для восстановления. '
+            + 'согласие, очки, личный эмодзи, мемные и антифарм-счётчики, причины начислений '
+            + 'и исходный серверный ник для восстановления. '
             + 'История и дневные счётчики — 90 дней, '
             + 'общая аура — до удаления. Резервные копии, если их делает владелец, удаляются владельцем отдельно.\n'
             + '/privacy on · /privacy off · /privacy delete');
@@ -92,14 +93,16 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
         const today = store.day(guildId, target.id, date);
         const rank = rankFor(profile.total);
         const history = store.history(guildId, target.id, 3);
-        const card = embed('Книга ауры').setDescription(`<@${target.id}> · **${rank.name}**`)
+        const symbol = profile.emoji ?? '✦';
+        const card = embed('Книга ауры').setDescription(`${symbol} <@${target.id}> · **${rank.name}**`)
           .addFields(
-            { name: 'Всего', value: `✦ ${profile.total}`, inline: true },
-            { name: 'Сегодня', value: `${today.points} / ${settings.dailyCap}`, inline: true },
+            { name: 'Всего', value: `${symbol} ${profile.total}`, inline: true },
+            { name: 'Получено сегодня', value: `${today.points} / ${settings.dailyCap}`, inline: true },
+            { name: 'Штрафы сегодня', value: `−${today.penaltyPoints ?? 0} / ${RULES.dailyPenaltyCap}`, inline: true },
             { name: 'До нового ранга', value: rank.next ? String(rank.next - profile.total) : 'Ты на вершине', inline: true },
             { name: 'Коллекция за день', value: `${Object.keys(today.hits).length} мемов · ${today.families.length} категорий` },
             { name: 'Последние страницы', value: history.length ? history.map(event =>
-              `**+${event.points}** ${relative(event.at)}\n${event.reasons.join(' · ')}`).join('\n\n').slice(0, 1024)
+              `**${event.points > 0 ? '+' : ''}${event.points}** ${relative(event.at)}\n${event.reasons.join(' · ')}`).join('\n\n').slice(0, 1024)
               : 'Первый мем ещё впереди. /privacy on → /join' });
         await interaction.editReply({ embeds: [card], allowedMentions: { parse: [] } });
         break;
@@ -109,7 +112,7 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
         const rows = store.top(guildId, weekly ? Date.now() - 7 * 86_400_000 : null);
         await interaction.editReply({ embeds: [embed(weekly ? 'Аура за последние 7 суток' : 'Зал абсолютной ауры')
           .setDescription(rows.length ? rows.map((row, index) =>
-            `**${index + 1}.** <@${row.user_id}> — **${row.points}** ✦`).join('\n') : 'Пока пусто. Пора открыть книгу.')],
+            `**${index + 1}.** ${row.emoji ?? '✦'} <@${row.user_id}> — **${row.points}**`).join('\n') : 'Пока пусто. Пора открыть книгу.')],
         allowedMentions: { parse: [] } });
         break;
       }
@@ -138,6 +141,10 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
           + '• Награда не чаще раза в **20 секунд**, один мем — раз в **10 минут**, не больше **3** раз за день '
           + '(база 100% → 40% → 15%). Максимум 3 мема и **60** очков за фразу.\n'
           + `• Потолок: **${settings.dailyCap}** в день. За молчание и время в канале очков нет.\n`
+          + '• **−5** за 4 и более повтора одного мема в одной фразе. **−10** за 4 отклонённые попытки фарма за минуту.\n'
+          + '• Штрафы применяются к уверенно распознанным фразам, где не меньше 60% слов — мемы. '
+          + 'Не чаще раза в минуту, до **40** очков в день; баланс не опускается ниже нуля. Штраф сбрасывает комбо.\n'
+          + '• У каждого участника свой постоянный эмодзи в нике и /aura.\n'
           + '• /privacy on — участвовать. /aura — баланс и причины. /top — топ. /leave — выйти.\n\n'
           + 'Это игра по распознанным фразам: бот не оценивает юмор и не умеет надёжно отличать запись от живого голоса.')] });
         break;
@@ -156,7 +163,8 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
           + `Последняя речь участника: ${relative(session?.lastSpeechAt)}\n`
           + `Последнее начисление: ${relative(session?.lastAwardAt)}\n`
           + `С запуска: принято ${voice.metrics.captured}, распознано ${voice.metrics.transcribed}, `
-          + `начислений ${voice.metrics.awarded}, пропущено ${voice.metrics.dropped}, ошибок ${voice.metrics.failed}.`)] });
+          + `начислений ${voice.metrics.awarded}, штрафов ${voice.metrics.penalized}, `
+          + `пропущено ${voice.metrics.dropped}, ошибок ${voice.metrics.failed}.`)] });
         break;
       }
       default: throw new Error('Неизвестная команда. Обнови команды через npm run register.');
