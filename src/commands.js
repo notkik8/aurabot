@@ -23,7 +23,7 @@ export const commands = [
 const embed = title => new EmbedBuilder().setColor(0xB7FF5C).setTitle(title);
 const relative = time => time ? `<t:${Math.floor(time / 1000)}:R>` : 'пока нет';
 
-export async function handleCommand(interaction, { store, voice, speech, memes, settings }) {
+export async function handleCommand(interaction, { store, voice, speech, nicknames, memes, settings }) {
   if (!interaction.isChatInputCommand()) return;
   try {
     if (!interaction.inGuild() || interaction.guildId !== settings.guildId) {
@@ -59,20 +59,27 @@ export async function handleCommand(interaction, { store, voice, speech, memes, 
         const action = interaction.options.getString('action', true);
         if (action === 'on') {
           store.setConsent(guildId, user.id, true);
+          nicknames?.request(guildId, user.id, { force: true });
           await interaction.editReply('Участие включено. Пока мы в одном голосовом канале, твоя речь '
             + 'обрабатывается локально для начисления ауры. Аудио и расшифровки не сохраняются. '
-            + 'Очки и причины начислений видны участникам сервера. Отключить: /privacy off.');
+            + 'Очки и причины начислений видны участникам сервера. Отключить: /privacy off.\n'
+            + (nicknames?.hint(me) ?? ''));
         } else if (action === 'off' || action === 'delete') {
           voice.revoke(guildId, user.id);
+          const snapshot = store.nickname(guildId, user.id);
           if (action === 'delete') store.deleteUser(guildId, user.id);
           else store.setConsent(guildId, user.id, false);
+          nicknames?.request(guildId, user.id, { snapshot, force: true });
           await interaction.editReply(action === 'delete'
-            ? 'Твоя аура, история и согласие удалены на этом сервере. Участие выключено.'
-            : 'Участие выключено, обработка твоего голоса остановлена. Накопленная аура сохранена.');
+            ? 'Твоя аура, история, сохранённый ник и согласие удалены на этом сервере. Участие выключено. '
+              + 'Восстановление исходного ника поставлено в очередь. Если у бота нет прав, поменяй ник вручную.'
+            : 'Участие выключено, обработка твоего голоса остановлена. Накопленная аура сохранена. '
+              + 'Исходный ник восстановится, если у бота есть нужные права.');
         } else {
           await interaction.editReply(`Участие: **${store.profile(guildId, user.id).consent ? 'включено' : 'выключено'}**.\n`
             + 'Речь обрабатывается локально; аудио и текст не записываются на диск. В SQLite хранятся Discord ID, '
-            + 'согласие, очки, мемные счётчики и причины начислений. История и дневные счётчики — 90 дней, '
+            + 'согласие, очки, мемные счётчики, причины начислений и исходный серверный ник для восстановления. '
+            + 'История и дневные счётчики — 90 дней, '
             + 'общая аура — до удаления. Резервные копии, если их делает владелец, удаляются владельцем отдельно.\n'
             + '/privacy on · /privacy off · /privacy delete');
         }
@@ -80,6 +87,7 @@ export async function handleCommand(interaction, { store, voice, speech, memes, 
       }
       case 'aura': {
         const target = interaction.options.getUser('user') ?? user;
+        nicknames?.request(guildId, target.id, { force: true });
         const profile = store.profile(guildId, target.id);
         const today = store.day(guildId, target.id, date);
         const rank = rankFor(profile.total);
@@ -143,6 +151,8 @@ export async function handleCommand(interaction, { store, voice, speech, memes, 
           `Голос: ${session ? `<#${session.channelId}> · ${session.connection.state.status}` : 'не подключён'}\n`
           + `Наушники бота: ${deaf?.serverDeaf || deaf?.selfDeaf ? '⚠️ заглушены, голос не слышен' : 'включены'}\n`
           + `Распознавание: **${stt}**\nОчередь: ${voice.queue.size}/${voice.queue.max}\n`
+          + (nicknames ? `Ники: обновлено ${nicknames.stats.updated}, в очереди ${nicknames.size}.\n`
+            + (nicknames.stats.lastIssue ? `Последняя проблема с никами: ${nicknames.stats.lastIssue}\n` : '') : '')
           + `Последняя речь участника: ${relative(session?.lastSpeechAt)}\n`
           + `Последнее начисление: ${relative(session?.lastAwardAt)}\n`
           + `С запуска: принято ${voice.metrics.captured}, распознано ${voice.metrics.transcribed}, `

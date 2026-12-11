@@ -17,6 +17,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS ledger (
         id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
         points INTEGER NOT NULL, reasons TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS nicknames (
+        guild_id TEXT NOT NULL, user_id TEXT NOT NULL, original_nickname TEXT,
+        last_nickname TEXT, pending_nickname TEXT, PRIMARY KEY(guild_id,user_id));
       CREATE INDEX IF NOT EXISTS ledger_guild_time ON ledger(guild_id,at);
       CREATE INDEX IF NOT EXISTS ledger_user_time ON ledger(guild_id,user_id,at);`);
   }
@@ -30,6 +33,26 @@ export class Store {
     this.db.prepare(`INSERT INTO profiles(guild_id,user_id,consent) VALUES(?,?,?)
       ON CONFLICT(guild_id,user_id) DO UPDATE SET consent=excluded.consent`)
       .run(guildId, userId, Number(enabled));
+  }
+
+  nickname(guildId, userId) {
+    return this.db.prepare('SELECT * FROM nicknames WHERE guild_id=? AND user_id=?').get(guildId, userId) ?? null;
+  }
+
+  saveNickname(guildId, userId, row) {
+    this.db.prepare(`INSERT INTO nicknames VALUES(?,?,?,?,?) ON CONFLICT(guild_id,user_id)
+      DO UPDATE SET original_nickname=excluded.original_nickname,
+        last_nickname=excluded.last_nickname,pending_nickname=excluded.pending_nickname`)
+      .run(guildId, userId, row.original_nickname, row.last_nickname, row.pending_nickname ?? null);
+  }
+
+  clearNickname(guildId, userId) {
+    this.db.prepare('DELETE FROM nicknames WHERE guild_id=? AND user_id=?').run(guildId, userId);
+  }
+
+  nicknameUsers(guildId) {
+    return this.db.prepare(`SELECT user_id FROM profiles WHERE guild_id=? AND consent=1
+      UNION SELECT user_id FROM nicknames WHERE guild_id=?`).all(guildId, guildId).map(row => row.user_id);
   }
 
   day(guildId, userId, date) {
@@ -80,7 +103,7 @@ export class Store {
   deleteUser(guildId, userId) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      for (const table of ['profiles', 'days', 'ledger']) {
+      for (const table of ['profiles', 'days', 'ledger', 'nicknames']) {
         this.db.prepare(`DELETE FROM ${table} WHERE guild_id=? AND user_id=?`).run(guildId, userId);
       }
       this.db.exec('COMMIT');

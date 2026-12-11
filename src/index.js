@@ -5,6 +5,7 @@ import { Store } from './store.js';
 import { SpeechClient } from './stt.js';
 import { VoiceManager } from './voice.js';
 import { handleCommand } from './commands.js';
+import { NicknameManager } from './nicknames.js';
 
 let settings;
 try { settings = config(); } catch (error) { console.error(error.message); process.exit(1); }
@@ -14,12 +15,14 @@ store.prune();
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   allowedMentions: { parse: [] } });
 const speech = new SpeechClient(settings);
-const voice = new VoiceManager({ client, store, speech, memes, settings });
-const context = { store, speech, voice, memes, settings };
+const nicknames = new NicknameManager({ client, store, guildId: settings.guildId });
+const voice = new VoiceManager({ client, store, speech, memes, settings, nicknames });
+const context = { store, speech, voice, nicknames, memes, settings };
 
 client.once(Events.ClientReady, ready => {
   console.info(`AuraBot готов: ${ready.user.tag}. Команды: /join, /aura, /rules.`);
   ready.user.setActivity('/join · книга ауры', { type: ActivityType.Watching });
+  nicknames.queueAll();
 });
 client.on(Events.InteractionCreate, interaction => { void handleCommand(interaction, context); });
 client.on(Events.VoiceStateUpdate, (before, after) => {
@@ -34,6 +37,7 @@ function shutdown() {
   stopping = true;
   clearInterval(maintenance);
   voice.close();
+  nicknames.close();
   client.destroy();
   store.close();
 }

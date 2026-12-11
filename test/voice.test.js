@@ -40,15 +40,19 @@ test('revoking and re-enabling consent cannot resurrect an in-flight transcript'
 
 test('a decoded, confident utterance is attributed to its Discord speaker; leave cancels it', async () => {
   const f = fixture({ transcribe: async () => ({ text: 'пантера', confidence: 0.9 }) });
+  const nicknameRequests = [];
+  f.voice.nicknames = { request: (...args) => nicknameRequests.push(args) };
   try {
     f.voice.enqueue(f.session, 'u', 0, Buffer.alloc(10));
     await tick();
     assert.ok(f.store.profile('g', 'u').total >= 8);
     assert.equal(f.store.profile('g', 'other').total, 0);
+    assert.deepEqual(nicknameRequests, [['g', 'u']]);
     f.voice.stop('g');
     f.voice.enqueue(f.session, 'u', 0, Buffer.alloc(10));
     await tick();
     assert.equal(f.voice.metrics.awarded, 1);
+    assert.equal(nicknameRequests.length, 1);
   } finally { f.close(); }
 });
 

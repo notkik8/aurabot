@@ -6,7 +6,7 @@ if (!/^\d{17,22}$/.test(id ?? '')) {
 } else {
   const permissions = new PermissionsBitField([
     PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages,
-    PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.Connect,
+    PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.Connect, PermissionFlagsBits.ManageNicknames,
   ]);
   const url = new URL('https://discord.com/oauth2/authorize');
   url.searchParams.set('client_id', id);

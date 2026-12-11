@@ -28,11 +28,13 @@ test('opt-in required; isolated guilds; no raw text in storage; delete removes a
     store.setConsent('g', 'u', false);
     assert.equal(store.award({ ...input, at: input.at + 700_000 }).reason, 'no-consent');
     assert.equal(store.profile('g', 'u').total, award.points);
+    store.saveNickname('g', 'u', { original_nickname: null, last_nickname: 'Катя | 8 ✦' });
     store.deleteUser('g', 'u');
     assert.equal(store.profile('g', 'u').consent, 0);
     assert.equal(store.top('g').length, 0);
     assert.equal(store.history('g', 'u').length, 0);
     assert.equal(store.day('g', 'u', input.date).points, 0);
+    assert.equal(store.nickname('g', 'u'), null);
   } finally { store.close(); }
 });
 
@@ -54,9 +56,12 @@ test('restart and SQLite backup preserve balances and anti-farming counters', ()
   try {
     store.setConsent('g', 'u', true);
     store.award(input);
+    store.saveNickname('g', 'u', { original_nickname: 'Катя', last_nickname: 'Катя | 8 ✦', pending_nickname: 'Катя | 10 ✦' });
     store.backup(join(directory, 'backup.sqlite'));
     store.close(); store = new Store(path);
     assert.equal(store.profile('g', 'u').total, 8);
+    assert.equal(store.nickname('g', 'u').original_nickname, 'Катя');
+    assert.equal(store.nickname('g', 'u').pending_nickname, 'Катя | 10 ✦');
     assert.equal(store.award({ ...input, at: input.at + 30_000 }).reason, 'repeat');
     assert.equal(store.top('g', input.at - 1)[0].points, 8);
     assert.equal(store.top('g', input.at + 1).length, 0);

@@ -12,8 +12,8 @@ const MAX_PCM = 48_000 * 2 * 2 * 12;
 const MIN_PCM = 48_000 * 2 * 2 * 0.5;
 
 export class VoiceManager {
-  constructor({ client, store, speech, memes, settings }) {
-    Object.assign(this, { client, store, speech, memes, settings });
+  constructor({ client, store, speech, memes, settings, nicknames }) {
+    Object.assign(this, { client, store, speech, memes, settings, nicknames });
     this.sessions = new Map();
     this.busy = new Set();
     this.metrics = { captured: 0, transcribed: 0, awarded: 0, dropped: 0, failed: 0 };
@@ -38,7 +38,8 @@ export class VoiceManager {
       // Announce BEFORE subscribing; without a visible notice no audio is processed.
       await output.send({ content: `🔮 Книга ауры открывается в <#${channel.id}>. Микрофон бота выключен.\n`
         + 'Для участия каждый сам включает **/privacy on**. Только после этого его речь обрабатывается локально. '
-        + 'Аудио и расшифровки не сохраняются. **/privacy off** — остановить, **/privacy delete** — удалить свою ауру. '
+        + 'Аудио и расшифровки не сохраняются. У участников аура отображается в нике: **Ник | 250 ✦**. '
+        + '**/privacy off** — остановить и восстановить ник, **/privacy delete** — удалить свою ауру. '
         + 'Правила: **/rules**, баланс: **/aura**.', allowedMentions: { parse: [] } });
 
       const connection = joinVoiceChannel({
@@ -135,6 +136,7 @@ export class VoiceManager {
           quests: dailyQuests(session.guildId, date, this.memes), cap: this.settings.dailyCap,
         });
         if (award.points > 0) {
+          this.nicknames?.request(session.guildId, userId);
           this.metrics.awarded += 1;
           session.lastAwardAt = Date.now();
           session.previous = { guildId: session.guildId, userId, at,
