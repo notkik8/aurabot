@@ -9,7 +9,10 @@ test('aura card and leaderboard show personal emoji and an honest signed penalty
   const store = new Store(':memory:');
   const memes = loadLexicon();
   const settings = { guildId: 'g', timeZone: 'Europe/Moscow', dailyCap: 300 };
-  const context = { store, memes, settings, nicknames: { request() {} } };
+  const described = [];
+  const context = { store, memes, settings, nicknames: { request() {},
+    async describe(guildId, userId) { described.push([guildId, userId]); return 'Участие включено, проверяется очередь ников.'; },
+  } };
   const at = Date.now();
   const text = 'пантера пантера пантера пантера';
   async function render(name) {
@@ -29,6 +32,8 @@ test('aura card and leaderboard show personal emoji and an honest signed penalty
     const card = await render('aura');
     assert.ok(card.description.includes(store.emoji('g', 'u')));
     assert.ok(card.fields.find(field => field.name === 'Всего').value.includes('45'));
+    assert.ok(card.fields.find(field => field.name === 'Ник на сервере').value.includes('Участие включено'));
+    assert.deepEqual(described, [['g', 'u']]);
     const history = card.fields.find(field => field.name === 'Последние страницы').value;
     assert.ok(history.includes('**-5**'));
     assert.ok(!history.includes('+-'));

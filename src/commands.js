@@ -63,7 +63,7 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
           await interaction.editReply('Участие включено. Пока мы в одном голосовом канале, твоя речь '
             + 'обрабатывается локально для начисления ауры. Аудио и расшифровки не сохраняются. '
             + 'Очки и причины начислений видны участникам сервера. Отключить: /privacy off.\n'
-            + (nicknames?.hint(me) ?? ''));
+            + (await nicknames?.describe?.(guildId, user.id) ?? nicknames?.hint(me) ?? ''));
         } else if (action === 'off' || action === 'delete') {
           voice.revoke(guildId, user.id);
           const snapshot = store.nickname(guildId, user.id);
@@ -93,6 +93,7 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
         const today = store.day(guildId, target.id, date);
         const rank = rankFor(profile.total);
         const history = store.history(guildId, target.id, 3);
+        const nicknameStatus = await nicknames?.describe?.(guildId, target.id);
         const symbol = profile.emoji ?? '✦';
         const card = embed('Книга ауры').setDescription(`${symbol} <@${target.id}> · **${rank.name}**`)
           .addFields(
@@ -104,6 +105,7 @@ export async function handleCommand(interaction, { store, voice, speech, nicknam
             { name: 'Последние страницы', value: history.length ? history.map(event =>
               `**${event.points > 0 ? '+' : ''}${event.points}** ${relative(event.at)}\n${event.reasons.join(' · ')}`).join('\n\n').slice(0, 1024)
               : 'Первый мем ещё впереди. /privacy on → /join' });
+        if (nicknameStatus) card.addFields({ name: 'Ник на сервере', value: nicknameStatus });
         await interaction.editReply({ embeds: [card], allowedMentions: { parse: [] } });
         break;
       }

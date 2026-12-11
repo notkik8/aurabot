@@ -13,7 +13,8 @@ function fixture(nickname = 'Катя') {
   const guild = { id: 'g', ownerId: 'owner', members: {
     me: { permissions: new PermissionsBitField([PermissionFlagsBits.ManageNicknames]) },
     fetch: async options => { assert.equal(options.user, 'u'); assert.equal(options.force, true); return member; },
-  } };
+    fetchMe: async options => { assert.equal(options.force, true); return guild.members.me; },
+  }, roles: { fetch: async () => {} } };
   const member = { id: 'u', guild, nickname, manageable: true,
     user: { bot: false, globalName: 'Катя', username: 'katya' },
     async setNickname(value) { writes.push(value); this.nickname = value; },
@@ -169,4 +170,55 @@ test('shutdown during a network request does not touch the closed database', asy
   f.guild.members.fetch = async () => new Promise(resolve => { finish = () => resolve(f.member); });
   f.manager.request('g', 'u'); const running = f.manager.flushOne();
   await tick(); f.close(); finish(); await running;
+});
+
+test('live role permissions replace stale cached bot permissions before changing a nickname', async () => {
+  const f = fixture();
+  let refreshed = false;
+  f.guild.members.me.permissions = new PermissionsBitField();
+  f.guild.roles.fetch = async () => {
+    refreshed = true;
+    f.guild.members.me.permissions = new PermissionsBitField([PermissionFlagsBits.ManageNicknames]);
+  };
+  try {
+    f.manager.request('g', 'u'); await f.manager.flushOne();
+    assert.equal(refreshed, true);
+    assert.equal(f.member.nickname, f.name(0));
+    assert.equal(f.manager.stats.failed, 0);
+  } finally { f.close(); }
+});
+
+test('personal diagnosis distinguishes disabled participation, owner, missing permission and higher roles', async () => {
+  const f = fixture();
+  try {
+    f.store.setConsent('g', 'u', false);
+    assert.ok((await f.manager.describe('g', 'u')).includes('Участие выключено'));
+    assert.equal(f.store.profile('g', 'u').consent, 0, 'diagnosis never opts anyone in');
+    f.store.setConsent('g', 'u', true); f.guild.ownerId = 'u';
+    assert.ok((await f.manager.describe('g', 'u')).includes('владельца'));
+    f.guild.ownerId = 'owner'; f.guild.members.me.permissions = new PermissionsBitField();
+    assert.ok((await f.manager.describe('g', 'u')).includes('Управлять никнеймами'));
+    f.guild.members.me.permissions = new PermissionsBitField([PermissionFlagsBits.ManageNicknames]);
+    f.member.manageable = false;
+    f.member.roles = { highest: { name: 'Старший игрок' } };
+    f.guild.members.me.roles = { highest: { name: 'aurabot' } };
+    assert.ok((await f.manager.describe('g', 'u')).includes('Старший игрок'));
+    f.member.manageable = true;
+    f.manager.request('g', 'u'); await f.manager.flushOne();
+    assert.ok((await f.manager.describe('g', 'u')).includes('актуальную ауру'));
+  } finally { f.close(); }
+});
+
+test('personal API errors remain attached to the affected user and clear after success', async () => {
+  const f = fixture();
+  const original = f.member.setNickname;
+  try {
+    f.member.setNickname = async () => { throw Object.assign(new Error('Not shown to users'), { code: 50013 }); };
+    f.manager.request('g', 'u'); await f.manager.flushOne();
+    assert.ok((await f.manager.describe('g', 'u')).includes('50013'));
+    f.member.setNickname = original;
+    f.advance(); f.manager.request('g', 'u', { force: true }); await f.manager.flushOne();
+    assert.ok(!(await f.manager.describe('g', 'u')).includes('50013'));
+    assert.equal(f.manager.lastErrors.size, 0);
+  } finally { f.close(); }
 });
